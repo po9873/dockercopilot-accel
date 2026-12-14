@@ -48,6 +48,7 @@ on:
       # 镜像保活 workflow 的改动与镜像内容无关，不该触发重新打包：
       # 否则会生成新 digest，让三台 DC 在「没有新版本」时误报有更新。
       - .github/workflows/keep-images-alive.yml
+      - upstream-sha.txt          # 上游 SHA 记录文件，与镜像内容无关
 
 concurrency:
   group: build-accel

@@ -1,10 +1,15 @@
 name: watch-upstream
 
 # 轻量巡检：每天（北京时间 04:40）取上游 l429609201/dockerCopilot 的 main HEAD SHA，
-# 与仓库变量 UPSTREAM_LAST_SHA 比较。
+# 与仓库内 upstream-sha.txt 记录的上次 SHA 比较。
 #   - 无变化：本次什么都不做（不触发打包）。
-#   - 有变化：发 repository_dispatch(upstream-updated) 触发 build-with-accelerator 重新打包，并写入新 SHA。
+#   - 有变化：发 repository_dispatch(upstream-updated) 触发 build-with-accelerator 重新打包，
+#             并把新 SHA 写回 upstream-sha.txt（随本次 commit 保存）。
 # 因此真正的多架构打包只在「上游确实更新」时才发生，不再每天空跑。
+#
+# 为什么用仓库文件而不是仓库变量（vars.UPSTREAM_LAST_SHA）：
+#   GITHUB_TOKEN 无法写 Actions 仓库变量（gh variable set 会 403），
+#   但可以提交本仓库文件（contents: write）。用文件记录更省事、可审计、无需额外 secret。
 #
 # 也支持在 Actions 页面手动 Run workflow 立即检查一次（手动跑始终重新比对，仅在变化时派发）。
 on:
@@ -13,9 +18,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: write   # 用于 gh variable set 写入上游 SHA
-  contents: write  # repository_dispatch 派发 build-with-accelerator 必须有此权限
-                   # （仓库默认 workflow 权限是 read-only，不声明会被 403 拒绝）
+  contents: write  # 提交 upstream-sha.txt + repository_dispatch 派发都需要
 
 env:
   UPSTREAM_REPO: l429609201/dockerCopilot
@@ -28,6 +31,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+
       - name: Resolve upstream HEAD SHA
         id: upstream
         run: |
@@ -39,10 +45,11 @@ jobs:
       - name: Compare with last built SHA
         id: check
         env:
-          LAST: ${{ vars.UPSTREAM_LAST_SHA }}
           SHA: ${{ steps.upstream.outputs.sha }}
         run: |
           set -euo pipefail
+          LAST=$(cat upstream-sha.txt 2>/dev/null | tr -d ' \n\r\t' || true)
+          echo "上次记录：${LAST:-（无）}"
           if [ "$LAST" = "$SHA" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "上游无变化（${SHA}），跳过"
@@ -60,6 +67,7 @@ jobs:
           gh api "repos/${{ github.repository }}/dispatches" \
             -f "event_type=upstream-updated" \
             -f "client_payload[sha]=${SHA}"
+          echo "已派发 build-with-accelerator（上游 ${SHA}）"
 
       - name: Save upstream SHA
         if: steps.check.outputs.changed == 'true'
@@ -67,5 +75,11 @@ jobs:
           SHA: ${{ steps.upstream.outputs.sha }}
         run: |
           set -euo pipefail
-          gh variable set UPSTREAM_LAST_SHA --body "$SHA"
+          echo "$SHA" > upstream-sha.txt
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add upstream-sha.txt
+          # [skip ci] 避免这次记录提交反过来再触发 build.yml 的 push 构建
+          git commit -m "chore: record upstream sha ${SHA:0:12} [skip ci]"
+          git push
           echo "已记录上游 SHA：${SHA}"
