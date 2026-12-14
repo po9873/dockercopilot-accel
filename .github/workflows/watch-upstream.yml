@@ -16,7 +16,6 @@ permissions:
   actions: write   # 用于 gh variable set 写入上游 SHA
   contents: write  # repository_dispatch 派发 build-with-accelerator 必须有此权限
                    # （仓库默认 workflow 权限是 read-only，不声明会被 403 拒绝）
-  variables: write # gh variable set 写入 UPSTREAM_LAST_SHA 需要（actions:write 不够）
 
 env:
   UPSTREAM_REPO: l429609201/dockerCopilot
