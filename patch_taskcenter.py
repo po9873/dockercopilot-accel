@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """让任务中心「清除已完成 / 单条 ×」在刷新页面后依然生效。
 
-后端 ProgressStore 是纯内存 map，且只提供 GET /api/progress/:taskid、
-cancel 与 /api/progress/stream（每 2 秒推一次全量任务列表），没有任何
-删除接口。前端原本把被清除的任务 ID 存在 React state 的 hidden Set 里，
-刷新页面 state 重建 -> 后端全量列表重新推回 -> 记录集体「复活」。
+后端 ProgressStore 是纯内存 map，只提供 GET /api/progress/:taskid、
+cancel 与 /api/progress/stream（每 2 秒推一次全量任务列表），没有删除接口。
+前端若把被清除的任务 ID 只存在 React state 里，刷新后 state 重建 ->
+后端全量列表重新推回 -> 记录集体「复活」。
 
-本补丁把 hidden 持久化到 localStorage（只保留最近 500 个 ID），
-不改变后端行为，也不影响 SSE 实时性。
-锚点未命中（上游重构）时以非零码退出，让构建失败并通知维护者。
+【2026-12-14】上游已自行实现该能力（hiddenKey + readHidden 从 localStorage
+读、useEffect 落盘，且按 taskRunKey 记录批次更完善），本补丁已无必要。
+因此改为「检测到上游已原生持久化就跳过」，不再因锚点失效而让构建失败；
+只有上游确实没有该能力时才尝试打补丁。
 """
 
 import sys
@@ -44,16 +45,11 @@ INIT_REPLACEMENT = """  // 被用户清除的任务ID：必须持久化，否则
 """
 
 
-def apply(text: str, anchor: str, replacement: str, name: str) -> str:
-    count = text.count(anchor)
-    if count != 1:
-        print(
-            f"[patch_taskcenter] 锚点 {name} 匹配到 {count} 次（期望 1 次），"
-            "上游 useTasks.jsx 可能已重构，请手动核对后更新本脚本",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    return text.replace(anchor, replacement)
+def upstream_already_persists(text: str) -> bool:
+    """上游是否已原生把 hidden 持久化到 localStorage。"""
+    return ("localStorage.getItem" in text
+            and "localStorage.setItem" in text
+            and ("readHidden" in text or "hiddenKey" in text))
 
 
 def main() -> int:
@@ -62,8 +58,22 @@ def main() -> int:
         return 1
 
     text = TARGET.read_text(encoding="utf-8").replace("\r\n", "\n")
-    text = apply(text, CONST_ANCHOR, CONST_REPLACEMENT, "hidden-storage-key")
-    text = apply(text, INIT_ANCHOR, INIT_REPLACEMENT, "persist-hidden-state")
+
+    if upstream_already_persists(text):
+        print("[patch_taskcenter] 上游已原生持久化 hidden 到 localStorage，跳过本补丁")
+        return 0
+
+    for anchor, repl, name in (
+        (CONST_ANCHOR, CONST_REPLACEMENT, "hidden-storage-key"),
+        (INIT_ANCHOR, INIT_REPLACEMENT, "persist-hidden-state"),
+    ):
+        n = text.count(anchor)
+        if n != 1:
+            print(f"[patch_taskcenter] 锚点 {name} 匹配 {n} 次（期望 1），"
+                  "上游 useTasks.jsx 可能已重构，请手动核对后更新本脚本", file=sys.stderr)
+            return 1
+        text = text.replace(anchor, repl)
+
     TARGET.write_text(text, encoding="utf-8", newline="\n")
     print("[patch_taskcenter] 任务中心清除记录已持久化到 localStorage，刷新不再复活")
     return 0
