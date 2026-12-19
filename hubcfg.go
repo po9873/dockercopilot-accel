@@ -363,12 +363,12 @@ func splitRemoteRef(imageRef string) (string, string, string, bool) {
 func remoteHTTP(base string) *http.Client {
 	for _, t := range Targets() {
 		if strings.TrimSuffix(t, "/") == base {
-			return &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{
+			return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 			}}
 		}
 	}
-	return &http.Client{Timeout: 8 * time.Second}
+	return &http.Client{Timeout: 30 * time.Second}
 }
 
 func remoteJSON(client *http.Client, u, token string) (map[string]interface{}, bool) {
@@ -596,7 +596,7 @@ func ResolveLatest(imageRef string) (RemoteVerdict, bool) {
 		}(idx, t)
 	}
 	cands := make([]cand, 0, len(targets))
-	timeout := time.After(12 * time.Second)
+	timeout := time.After(30 * time.Second)
 loop:
 	for i := 0; i < len(targets); i++ {
 		select {
